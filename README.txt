@@ -45,7 +45,13 @@ Speak applies these rules:
 * Latin-script characters use Evan.
 * Mixed-script input is split into ordered speech segments.
 * Spaces and punctuation are preserved when segments are split.
-* Markdown is converted to speech-friendly text before segmentation.
+* Markdown headings, lists, task states, and tables are announced so their
+  structure can be understood without looking at the screen.
+* Fenced JSON is described recursively by key, value, object, and array.
+* Common Python statements are converted to a less symbol-heavy description.
+* A transient playback panel provides pause, stop, and 1x, 1.25x, 1.5x, and 2x
+  speed controls.
+* User-defined pronunciations are applied before language segmentation.
 * No Arabic voice is deliberately selected.
 * The process exits after the final utterance finishes.
 * No background daemon, menu-bar process, or clipboard replacement is used.
@@ -92,5 +98,14 @@ KNOWN LIMITATIONS
 * Arabic-script languages are intentionally spoken with Dariush, even when the
   text is actually Arabic or Urdu.
 * Only Persian and English voice routes are currently implemented.
-* Voice speed, pitch, volume, and per-user voice selection are not configurable.
+* Python reading is a deterministic, line-oriented description of common
+  statements; it is not a complete Python parser.
+* Pitch, volume, and per-user voice selection are not configurable.
 
+
+FUTURE WORK
+-----------
+
+The scoped plan for optional, local Persian voice cloning with MLX is tracked in
+TODO.md. It is deliberately separate from the native Apple voice path and has
+not been installed or enabled yet.

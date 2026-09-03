@@ -1,4 +1,5 @@
 import AVFoundation
+import AppKit
 import Foundation
 import SpeakCore
 
@@ -6,43 +7,83 @@ private struct Options {
     var cleanMarkdown = true
     var dryRun = false
     var debug = false
+    var showControls = true
+    var rate = storedRate()
+    var pronunciationPath: String?
     var textArguments: [String] = []
 }
 
 private enum CommandError: Error, CustomStringConvertible {
-    case missingVoice(language: String, attempted: [String])
+    case invalidRate(String)
+    case missingValue(String)
+    case pronunciationFile(String)
 
     var description: String {
         switch self {
-        case let .missingVoice(language, attempted):
-            return "No \(language) voice was found. Tried: \(attempted.joined(separator: ", "))."
+        case let .invalidRate(value):
+            return "Unsupported rate '\(value)'. Choose 1, 1.25, 1.5, or 2."
+        case let .missingValue(option):
+            return "Missing value after \(option)."
+        case let .pronunciationFile(message):
+            return message
         }
     }
 }
 
-private let persianVoiceIDs = [
-    "com.apple.voice.enhanced.fa-IR.Dariush",
-    "com.apple.voice.compact.fa-IR.Dariush"
-]
+private let allowedRates = [1.0, 1.25, 1.5, 2.0]
 
-private let englishVoiceIDs = [
-    "com.apple.voice.enhanced.en-US.Evan",
-    "com.apple.voice.compact.en-US.Evan"
-]
+private func storedRate() -> Double {
+    let value = UserDefaults.standard.double(forKey: "Speak.playbackRate")
+    return allowedRates.contains(value) ? value : 1
+}
 
-private func parseOptions() -> Options {
+private func parseRate(_ source: String) throws -> Double {
+    guard let rate = Double(source), allowedRates.contains(rate) else {
+        throw CommandError.invalidRate(source)
+    }
+    return rate
+}
+
+private func parseOptions() throws -> Options {
     var options = Options()
-    for argument in CommandLine.arguments.dropFirst() {
+    let arguments = Array(CommandLine.arguments.dropFirst())
+    var index = 0
+
+    while index < arguments.count {
+        let argument = arguments[index]
         switch argument {
         case "--no-markdown": options.cleanMarkdown = false
         case "--dry-run": options.dryRun = true
         case "--debug": options.debug = true
+        case "--no-controls": options.showControls = false
+        case "--rate":
+            index += 1
+            guard index < arguments.count else { throw CommandError.missingValue("--rate") }
+            options.rate = try parseRate(arguments[index])
+        case "--pronunciations":
+            index += 1
+            guard index < arguments.count else {
+                throw CommandError.missingValue("--pronunciations")
+            }
+            options.pronunciationPath = arguments[index]
         case "--help", "-h":
-            print("Usage: speak [--no-markdown] [--dry-run] [--debug] [text]")
+            print(
+                "Usage: speak [--no-markdown] [--dry-run] [--debug] "
+                    + "[--no-controls] [--rate 1|1.25|1.5|2] "
+                    + "[--pronunciations path] [text]"
+            )
             print("With no text argument, speak reads UTF-8 text from standard input.")
             exit(EXIT_SUCCESS)
-        default: options.textArguments.append(argument)
+        default:
+            if argument.hasPrefix("--rate=") {
+                options.rate = try parseRate(String(argument.dropFirst("--rate=".count)))
+            } else if argument.hasPrefix("--pronunciations=") {
+                options.pronunciationPath = String(argument.dropFirst("--pronunciations=".count))
+            } else {
+                options.textArguments.append(argument)
+            }
         }
+        index += 1
     }
     return options
 }
@@ -54,67 +95,49 @@ private func inputText(for options: Options) -> String {
     return String(data: FileHandle.standardInput.readDataToEndOfFile(), encoding: .utf8) ?? ""
 }
 
-private func voice(for language: SpeechLanguage) throws -> AVSpeechSynthesisVoice {
-    let identifiers = language == .persian ? persianVoiceIDs : englishVoiceIDs
-    for identifier in identifiers {
-        if let voice = AVSpeechSynthesisVoice(identifier: identifier) {
-            return voice
-        }
+private func pronunciationDictionary(for options: Options) throws -> PronunciationDictionary {
+    let defaultPath = ("~/Library/Application Support/Speak/pronunciations.json" as NSString)
+        .expandingTildeInPath
+    let path = options.pronunciationPath.map {
+        ($0 as NSString).expandingTildeInPath
+    } ?? defaultPath
+
+    if options.pronunciationPath == nil, !FileManager.default.fileExists(atPath: path) {
+        return .builtIn
     }
 
-    let languageCode = language == .persian ? "fa-IR" : "en-US"
-    if let voice = AVSpeechSynthesisVoice(language: languageCode) {
-        return voice
-    }
-
-    throw CommandError.missingVoice(language: language.rawValue, attempted: identifiers + [languageCode])
-}
-
-// AVSpeechSynthesizer and its delegate callbacks stay on this CLI's main run loop.
-private final class SpeechDriver: NSObject, AVSpeechSynthesizerDelegate, @unchecked Sendable {
-    private let synthesizer = AVSpeechSynthesizer()
-    private var outstanding = 0
-    private(set) var failed = false
-
-    override init() {
-        super.init()
-        synthesizer.delegate = self
-    }
-
-    func speak(_ segments: [SpeechSegment], debug: Bool) throws {
-        for segment in segments {
-            let selectedVoice = try voice(for: segment.language)
-            let utterance = AVSpeechUtterance(string: segment.text)
-            utterance.voice = selectedVoice
-            utterance.rate = AVSpeechUtteranceDefaultSpeechRate
-            outstanding += 1
-
-            if debug {
-                FileHandle.standardError.write(
-                    Data("[\(segment.language.rawValue)] \(selectedVoice.identifier): \(segment.text)\n".utf8)
-                )
-            }
-            synthesizer.speak(utterance)
-        }
-
-        while outstanding > 0 {
-            RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.1))
-        }
-    }
-
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        outstanding -= 1
-    }
-
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
-        failed = true
-        outstanding -= 1
+    do {
+        let custom = try PronunciationDictionary(contentsOf: URL(fileURLWithPath: path))
+        return PronunciationDictionary.builtIn.merging(custom)
+    } catch {
+        throw CommandError.pronunciationFile(
+            "Could not load pronunciation file at \(path): \(error)"
+        )
     }
 }
 
-private let options = parseOptions()
+private let options: Options
+do {
+    options = try parseOptions()
+} catch {
+    FileHandle.standardError.write(Data("speak: \(error)\n".utf8))
+    exit(EXIT_FAILURE)
+}
+
 let source = inputText(for: options)
-let plan = SpeechPlan(source: source, cleanMarkdown: options.cleanMarkdown)
+let dictionary: PronunciationDictionary
+do {
+    dictionary = try pronunciationDictionary(for: options)
+} catch {
+    FileHandle.standardError.write(Data("speak: \(error)\n".utf8))
+    exit(EXIT_FAILURE)
+}
+
+let plan = SpeechPlan(
+    source: source,
+    cleanMarkdown: options.cleanMarkdown,
+    pronunciationDictionary: dictionary
+)
 
 guard !plan.segments.isEmpty else {
     FileHandle.standardError.write(Data("speak: no readable text was supplied\n".utf8))
@@ -130,8 +153,29 @@ if options.dryRun {
 
 do {
     let driver = SpeechDriver()
-    try driver.speak(plan.segments, debug: options.debug)
-    exit(driver.failed ? EXIT_FAILURE : EXIT_SUCCESS)
+    if options.showControls {
+        let application = NSApplication.shared
+        application.setActivationPolicy(.accessory)
+        let panel = PlaybackPanelController(driver: driver, initialRate: options.rate)
+        try panel.start(segments: plan.segments, rate: options.rate, debug: options.debug)
+        application.run()
+        exit(panel.succeeded ? EXIT_SUCCESS : EXIT_FAILURE)
+    }
+
+    var succeeded = false
+    var finished = false
+    try driver.speak(
+        plan.segments,
+        rateMultiplier: options.rate,
+        debug: options.debug
+    ) { success in
+        succeeded = success
+        finished = true
+    }
+    while !finished {
+        RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.1))
+    }
+    exit(succeeded ? EXIT_SUCCESS : EXIT_FAILURE)
 } catch {
     FileHandle.standardError.write(Data("speak: \(error)\n".utf8))
     exit(EXIT_FAILURE)
