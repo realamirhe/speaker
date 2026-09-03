@@ -20,7 +20,7 @@ final class PlaybackPanelController: NSObject, NSWindowDelegate {
             defer: false
         )
         rateControl = NSSegmentedControl(
-            labels: ["1×", "1.25×", "1.5×", "2×"],
+            labels: PlaybackRates.labels,
             trackingMode: .selectOne,
             target: nil,
             action: nil
@@ -104,7 +104,7 @@ final class PlaybackPanelController: NSObject, NSWindowDelegate {
     }
 
     @objc private func rateChanged() {
-        let rate = Self.rates[rateControl.selectedSegment]
+        let rate = PlaybackRates.supported[rateControl.selectedSegment]
         UserDefaults.standard.set(rate, forKey: "Speak.playbackRate")
         driver.setRateMultiplier(rate)
     }
@@ -144,10 +144,8 @@ final class PlaybackPanelController: NSObject, NSWindowDelegate {
         }
     }
 
-    private static let rates = [1.0, 1.25, 1.5, 2.0]
-
     private static func index(for rate: Double) -> Int {
-        rates.enumerated().min(by: {
+        PlaybackRates.supported.enumerated().min(by: {
             abs($0.element - rate) < abs($1.element - rate)
         })?.offset ?? 0
     }

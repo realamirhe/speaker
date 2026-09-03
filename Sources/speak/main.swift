@@ -21,7 +21,7 @@ private enum CommandError: Error, CustomStringConvertible {
     var description: String {
         switch self {
         case let .invalidRate(value):
-            return "Unsupported rate '\(value)'. Choose 1, 1.25, 1.5, or 2."
+            return "Unsupported rate '\(value)'. Choose \(PlaybackRates.choiceText)."
         case let .missingValue(option):
             return "Missing value after \(option)."
         case let .pronunciationFile(message):
@@ -30,15 +30,13 @@ private enum CommandError: Error, CustomStringConvertible {
     }
 }
 
-private let allowedRates = [1.0, 1.25, 1.5, 2.0]
-
 private func storedRate() -> Double {
     let value = UserDefaults.standard.double(forKey: "Speak.playbackRate")
-    return allowedRates.contains(value) ? value : 1
+    return PlaybackRates.supported.contains(value) ? value : PlaybackRates.defaultValue
 }
 
 private func parseRate(_ source: String) throws -> Double {
-    guard let rate = Double(source), allowedRates.contains(rate) else {
+    guard let rate = Double(source), PlaybackRates.supported.contains(rate) else {
         throw CommandError.invalidRate(source)
     }
     return rate
@@ -69,7 +67,7 @@ private func parseOptions() throws -> Options {
         case "--help", "-h":
             print(
                 "Usage: speak [--no-markdown] [--dry-run] [--debug] "
-                    + "[--no-controls] [--rate 1|1.25|1.5|2] "
+                    + "[--no-controls] [--rate \(PlaybackRates.usageText)] "
                     + "[--pronunciations path] [text]"
             )
             print("With no text argument, speak reads UTF-8 text from standard input.")

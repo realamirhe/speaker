@@ -205,8 +205,8 @@ final class SpeechDriver: NSObject, AVSpeechSynthesizerDelegate, @unchecked Send
     }
 
     private static func sanitizedRateMultiplier(_ value: Double) -> Double {
-        [1.0, 1.25, 1.5, 2.0].min(by: { abs($0 - value) < abs($1 - value) }) ?? 1
-    }
+        PlaybackRates.closest(to: value)
+        }
 
     private static func chunk(_ segment: SpeechSegment) -> [SpeechSegment] {
         var chunks: [SpeechSegment] = []
